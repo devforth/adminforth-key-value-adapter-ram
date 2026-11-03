@@ -1,7 +1,11 @@
 import type { KeyValueAdapter } from "adminforth";
 
+// setTimeout fires right away when the delay doesn't fit into 32 bits (~24.8 days)
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 export default class RAMKeyValueAdapter implements KeyValueAdapter {
   private data: Map<string, any>;
+  private expirationTimers = new Map<string, NodeJS.Timeout>();
 
   constructor() {
     this.data = new Map();
@@ -26,16 +30,37 @@ export default class RAMKeyValueAdapter implements KeyValueAdapter {
   async set(key: string, value: any, expiresInSeconds?: number, collection?: string): Promise<void> {
     const actualKey = this.getActualKey(key, collection);
     this.data.set(actualKey, value);
+    // the key may have been set before with another expiration
+    this.clearExpiration(actualKey);
     if (expiresInSeconds) {
-      setTimeout(() => {
-        this.data.delete(actualKey);
-      }, expiresInSeconds * 1000);
+      this.expireAfter(actualKey, expiresInSeconds * 1000);
     }
   }
 
   async delete(key: string, collection?: string): Promise<void> {
     const actualKey = this.getActualKey(key, collection);
     this.data.delete(actualKey);
+    this.clearExpiration(actualKey);
+  }
+
+  /**
+   * Deletes the key after the delay, a delay longer than setTimeout accepts is waited out in steps.
+   */
+  private expireAfter(actualKey: string, delayMs: number) {
+    const stepMs = Math.min(delayMs, MAX_TIMEOUT_MS);
+    this.expirationTimers.set(actualKey, setTimeout(() => {
+      if (delayMs > stepMs) {
+        this.expireAfter(actualKey, delayMs - stepMs);
+        return;
+      }
+      this.data.delete(actualKey);
+      this.expirationTimers.delete(actualKey);
+    }, stepMs));
+  }
+
+  private clearExpiration(actualKey: string) {
+    clearTimeout(this.expirationTimers.get(actualKey));
+    this.expirationTimers.delete(actualKey);
   }
 
   async listByPrefix(prefix: string, limit?: number, collection?: string): Promise<Record<string, string>[]> {
