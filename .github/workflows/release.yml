@@ -39,7 +39,7 @@ jobs:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
         run: pnpm exec semantic-release
 
-  notify:
+  notify: 
     needs: release
     if: always()
     runs-on: ubuntu-24.04
