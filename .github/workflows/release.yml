@@ -38,3 +38,35 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
         run: pnpm exec semantic-release
+
+  notify:
+    needs: release
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Notify developers channel
+        # values go through env, never inline in the script: a commit message must not run as shell code
+        env:
+          DEVELOPERS_SLACK_WEBHOOK: ${{ secrets.DEVELOPERS_SLACK_WEBHOOK }}
+          RESULT: ${{ needs.release.result }}
+          REPO: ${{ github.event.repository.name }}
+          BRANCH: ${{ github.ref_name }}
+          AUTHOR: ${{ github.event.sender.login }}
+          AVATAR: ${{ github.event.sender.avatar_url }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          commit="_${COMMIT_MESSAGE%%$'\n'*}_ (<$COMMIT_URL|${GITHUB_SHA::8}>)"
+
+          if [ "$RESULT" = success ]; then
+            color="#36a64f"
+            text="Did a build without issues on \`$REPO/$BRANCH\`. Commit: $commit"
+          else
+            color="#8A1C12"
+            text="Broke \`$REPO/$BRANCH\` with commit $commit. <$RUN_URL|Build log>"
+          fi
+
+          jq -n --arg user "$AUTHOR" --arg icon "$AVATAR" --arg color "$color" --arg text "$text" \
+            '{username: $user, icon_url: $icon, attachments: [{color: $color, text: $text, mrkdwn_in: ["text"]}]}' \
+          | curl -sS --fail-with-body -H 'Content-Type: application/json' --data @- "$DEVELOPERS_SLACK_WEBHOOK"
